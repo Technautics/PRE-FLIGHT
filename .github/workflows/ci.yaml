@@ -1,0 +1,154 @@
+# =============================================================================
+# .github/workflows/ci.yaml — CI/CD Pipeline
+#
+# WHAT THIS FILE DOES:
+# Defines the GitHub Actions CI/CD pipeline for preflight. It runs on every
+# push to main/develop and on every pull request. The pipeline includes:
+#
+#   1. Build & Test — Compile, vet, run tests with race detection
+#   2. Lint — Run golangci-lint for code quality
+#   3. Cross-Platform Build — Verify compilation on all target platforms
+#   4. Release — (on tags only) Build release artifacts via GoReleaser
+#
+# TRUNK-BASED DEVELOPMENT:
+# This workflow supports the trunk-based development model from roadmap.pdf:
+#   - feature/* branches → PR → develop → main
+#   - Each merge triggers CI validation
+#   - Tags on main trigger release builds
+# =============================================================================
+
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+# Minimal permissions for CI security
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  GO_VERSION: "1.23"
+
+jobs:
+  # ── Job 1: Build, Vet, and Unit Test ────────────────────────────────────
+  build-and-test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      # Verify go.mod is tidy (no unnecessary dependencies)
+      - name: Tidy
+        run: go mod tidy && git diff --exit-code go.mod go.sum
+
+      # Compile everything
+      - name: Build
+        run: go build ./...
+
+      # Run Go's static analyzer
+      - name: Vet
+        run: go vet ./...
+
+      # Run all tests with race detection and coverage
+      - name: Test
+        run: go test -v -race -count=1 -coverprofile=coverage.out ./...
+
+      # Upload coverage for badge generation
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+
+  # ── Job 2: Lint ────────────────────────────────────────────────────────
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+
+  # ── Job 3: Cross-Platform Build Matrix ──────────────────────────────────
+  # Verify compilation on all target platforms (PRD §12.3)
+  cross-build:
+    name: Cross-Platform Build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        goos: [linux, darwin, windows]
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Cross-compile
+        run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 go build ./cmd/preflight/
+
+      - name: Vet
+        run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go vet ./...
+
+  # ── Job 4: Release (tags only) ──────────────────────────────────────────
+  # Triggered when a tag matching v* is pushed to main.
+  # Uses GoReleaser to build and publish release artifacts.
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-and-test, lint]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      # Generate Software Bill of Materials (PRD §15.4)
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: preflight.sbom.spdx.json
+
+      # Run GoReleaser
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: latest
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Attach SBOM to the GitHub release
+      - name: Attach SBOM to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: preflight.sbom.spdx.json

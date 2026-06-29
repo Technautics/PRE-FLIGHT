@@ -1,0 +1,146 @@
+# =============================================================================
+# preflight.example.yaml — Example Manifest
+#
+# WHAT THIS FILE IS:
+# A fully-documented example manifest file that demonstrates all supported
+# check types and configuration options. Users can use this as a reference
+# when creating their own preflight.yaml files.
+#
+# ALL FOUR CHECK TYPES DEMONSTRATED:
+#   1. TCP — Verifies a TCP connection can be established
+#   2. TLS — Performs a TLS handshake and validates the certificate
+#   3. DNS — Resolves a hostname and optionally asserts expected IPs
+#   4. HTTP — Makes an HTTP request and asserts the response
+#
+# ENVIRONMENT VARIABLES:
+# Values like ${DB_HOST} are interpolated from the environment at runtime.
+# This keeps secrets (passwords, tokens) out of the manifest file.
+# Default values can be provided: ${VAR:-default_value}
+# =============================================================================
+
+# ── Schema Version ──────────────────────────────────────────────────────────
+# Required. Currently only "1" is supported.
+version: "1"
+
+# ── Global Defaults ────────────────────────────────────────────────────────
+# These apply to ALL checks unless explicitly overridden per-check.
+# This avoids repeating common configuration across many checks.
+defaults:
+  timeout: 5s                    # Per-check timeout (default: 5s)
+  retries: 0                     # Number of retries on failure (default: 0)
+  retry_delay: 1s                # Delay between retries (default: 1s)
+  tls_warn_expiry_days: 14       # Warn if TLS cert expires within N days
+  tags: []                       # Default tags (usually left empty)
+
+# ── Connectivity Checks ────────────────────────────────────────────────────
+checks:
+  # ── TCP Check ──────────────────────────────────────────────────────────
+  # Verifies that a TCP connection can be established to host:port.
+  # This is the most basic connectivity check — it confirms something is
+  # listening on the specified port. Use this for databases, caches,
+  # message queues, and any other TCP-based service.
+  #
+  # Uses env var interpolation for the hostname (FR-08).
+  - name: "postgres-primary"          # Required, must be unique
+    type: tcp                         # Check type (required)
+    host: "${DB_HOST}"                # Supports ${VAR} and ${VAR:-default}
+    port: 5432                        # TCP port (required for tcp)
+    timeout: 3s                       # Override the default 5s timeout
+    retries: 2                        # Retry twice on failure
+    retry_delay: 500ms                # Wait 500ms between retries
+    tags: [staging, prod]             # Only runs when --env matches
+
+  # ── TLS Check ───────────────────────────────────────────────────────────
+  # Performs a full TLS handshake and validates the server certificate.
+  # Catches: expired certs, wrong CA, SNI mismatches.
+  # The certificate metadata (subject, issuer, expiry) is included in output.
+  #
+  # This check demonstrates sni_override — the host we connect to differs
+  # from the certificate's Common Name. This is common with load balancers.
+  - name: "payments-api-tls"
+    type: tls
+    host: "payments.internal"          # The host to connect to
+    port: 443                          # TLS port
+    sni_override: "payments.example.com"  # Cert CN/SAN (FR-16)
+    skip_verify: false                 # Always verify in prod (FR-17)
+    timeout: 10s                       # TLS handshakes can be slow
+    tags: [prod]
+
+  # ── DNS Check ───────────────────────────────────────────────────────────
+  # Resolves a hostname through DNS and optionally asserts that the
+  # resolved IPs fall within expected CIDR ranges.
+  # Catches: split-horizon DNS, stale records, wrong resolver.
+  #
+  # This check resolves redis.internal and asserts the IP falls within
+  # the 10.0.0.0/8 private IP range. This catches environment mismatches
+  # where staging DNS leaks into production.
+  - name: "redis-dns-resolution"
+    type: dns
+    host: "redis.internal"
+    record_type: A                     # A (IPv4), AAAA (IPv6), CNAME, TXT
+    resolver: "169.254.169.253:53"     # Custom DNS resolver (AWS VPC DNS)
+    expected_ips:                      # Assert resolved IPs match CIDRs
+      - "10.0.0.0/8"                   # Must be in private IP range
+    timeout: 3s
+    tags: [staging, prod]
+
+  # ── HTTP Check ──────────────────────────────────────────────────────────
+  # Makes an HTTP request and asserts the response status and body.
+  # This is the most comprehensive check — it validates the entire
+  # application health endpoint including TLS, routing, and application logic.
+  #
+  # This check demonstrates:
+  #   - Custom headers (Bearer token auth)
+  #   - Response body substring assertion
+  #   - Inline TLS configuration for HTTPS
+  - name: "auth-service-health"
+    type: http
+    url: "https://${AUTH_HOST}/health"  # Full URL (required for http)
+    method: GET                          # Default: GET
+    expected_status: 200                 # Assert HTTP 200 (FR-21)
+    expected_body_contains: '"status":"ok"'  # Assert body substring (FR-22)
+    headers:                             # Custom headers (FR-23)
+      Authorization: "Bearer ${AUTH_TOKEN}"
+      X-Deployment-Check: "preflight"
+    follow_redirects: true               # Follow redirects (default: true)
+    max_redirects: 5                     # Max redirects to follow
+    timeout: 5s
+    tls:                                 # Inline TLS config for HTTPS
+      skip_verify: false
+    tags: [prod]
+
+  # ── HTTP Check (no auth, simple health) ─────────────────────────────────
+  # A simpler health check — no auth headers, just verify the endpoint
+  # returns HTTP 200. Demonstrates that HTTP checks work without auth.
+  - name: "simple-web-health"
+    type: http
+    url: "https://${WEB_HOST}/healthz"
+    expected_status: 200
+    timeout: 5s
+    tags: [staging]
+
+  # ── DNS Check (CNAME resolution) ────────────────────────────────────────
+  # Verifies that a CNAME record resolves to the expected target.
+  # This is useful for verifying blue/green cutovers — ensure the CNAME
+  # now points to the new active environment.
+  #
+  # IMPORTANT: Replace the host and expected_cname with your actual values.
+  - name: "api-cname-resolution"
+    type: dns
+    host: "api.example.com"
+    record_type: CNAME
+    expected_cname: "api-green.example.com."  # Note: trailing dot!
+    timeout: 3s
+    tags: [prod]
+
+  # ── TXT Record Check ────────────────────────────────────────────────────
+  # Verifies that a TXT record exists for the domain. Useful for:
+  #   - SPF/DKIM/DMARC email authentication records
+  #   - Domain ownership verification (Let's Encrypt, AWS SES)
+  #   - General DNS metadata
+  - name: "domain-txt-verification"
+    type: dns
+    host: "example.com"
+    record_type: TXT
+    timeout: 5s
+    tags: [staging, prod]

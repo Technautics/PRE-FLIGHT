@@ -1,0 +1,89 @@
+# ============================================================
+# preflight-e2e.yaml — End-to-End Test Manifest
+# ============================================================
+# Tests ALL 4 check types against well-known public services.
+# No env vars needed — run directly with:
+#   ./bin/preflight check -f preflight-e2e.yaml --timeout 30
+# ============================================================
+version: "1"
+
+defaults:
+  timeout: 10s
+  tls_warn_expiry_days: 30
+
+checks:
+  # ── TCP CHECKS ──────────────────────────────────────────────
+  - name: "google-https"
+    type: tcp
+    host: "google.com"
+    port: 443
+
+  - name: "github-https"
+    type: tcp
+    host: "github.com"
+    port: 443
+
+  - name: "cloudflare-http"
+    type: tcp
+    host: "cloudflare.com"
+    port: 80
+
+  - name: "closed-port-expected-fail"
+    type: tcp
+    host: "google.com"
+    port: 9999
+
+  # ── TLS CHECKS ──────────────────────────────────────────────
+  - name: "google-tls"
+    type: tls
+    host: "google.com"
+    port: 443
+
+  - name: "github-tls"
+    type: tls
+    host: "github.com"
+    port: 443
+
+  # ── DNS CHECKS ──────────────────────────────────────────────
+  - name: "google-dns-a"
+    type: dns
+    host: "google.com"
+    record_type: A
+
+  - name: "google-dns-aaaa"
+    type: dns
+    host: "google.com"
+    record_type: AAAA
+
+  - name: "github-dns-cname"
+    type: dns
+    host: "www.github.com"
+    record_type: CNAME
+
+  - name: "google-dns-txt"
+    type: dns
+    host: "google.com"
+    record_type: TXT
+
+  - name: "google-dns-custom-resolver"
+    type: dns
+    host: "google.com"
+    record_type: A
+    resolver: "8.8.8.8:53"
+
+  # ── HTTP CHECKS ─────────────────────────────────────────────
+  - name: "google-http-get"
+    type: http
+    url: "https://google.com"
+    expected_status: 200
+
+  - name: "github-api-http"
+    type: http
+    url: "https://api.github.com"
+    expected_status: 200
+
+  - name: "google-http-body-check"
+    type: http
+    url: "https://google.com"
+    expected_status: 200
+    expected_body_contains: "Google"

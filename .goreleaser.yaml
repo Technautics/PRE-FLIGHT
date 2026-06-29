@@ -1,0 +1,80 @@
+# =============================================================================
+# .goreleaser.yaml — GoReleaser Configuration
+#
+# WHAT THIS FILE DOES:
+# Configures GoReleaser, the Go release automation tool. When a git tag is
+# pushed, GoReleaser builds the binary for multiple platforms, creates
+# archives, generates checksums, and publishes a GitHub release.
+#
+# BUILD MATRIX (PRD §12.3):
+#   Platforms: linux, darwin (macOS), windows
+#   Architectures: amd64 (x86_64), arm64 (Apple Silicon / AWS Graviton)
+#   Total: 7 binaries per release
+#
+# STATIC COMPILATION:
+# CGO_ENABLED=0 produces a fully static binary with no external dependencies.
+# This means the binary runs on ANY Linux distro without installing anything.
+# =============================================================================
+
+version: 2
+project_name: preflight
+
+# ── Pre-Build Hooks ────────────────────────────────────────────────────────
+# These run before every build. They ensure the module is tidy and the
+# code passes basic checks.
+before:
+  hooks:
+    - go mod tidy
+    - go vet ./...
+
+# ── Build Configuration ────────────────────────────────────────────────────
+builds:
+  - id: preflight
+    main: ./cmd/preflight/
+    binary: preflight
+    env:
+      - CGO_ENABLED=0    # Static binary, no libc dependency
+    ldflags:
+      - -s -w            # Strip debug info (smaller binary)
+      - -X main.version={{.Version}}
+      - -X main.commit={{.Commit}}
+      - -X main.date={{.Date}}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+# ── Archive Configuration ──────────────────────────────────────────────────
+# How each binary is packaged into an archive file (tar.gz or zip).
+archives:
+  - format: tar.gz
+    format_overrides:
+      - goos: windows
+        format: zip
+    files:
+      - README.md
+      - preflight.example.yaml
+
+# ── Checksums ──────────────────────────────────────────────────────────────
+# Generate checksums.txt so users can verify binary integrity (PRD §15.4).
+checksum:
+  name_template: "checksums.txt"
+
+# ── Snapshot Configuration ─────────────────────────────────────────────────
+# For untagged builds (e.g., from main branch), use a "next" version.
+snapshot:
+  name_template: "{{ .Tag }}-next"
+
+# ── Changelog Configuration ────────────────────────────────────────────────
+# Automatically generate a changelog from conventional commits.
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
