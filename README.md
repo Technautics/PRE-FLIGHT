@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # 🔍 preflight — Pre-Flight Connectivity Checker
 
 > **A zero-dependency, single-binary Go CLI that validates network connectivity and service reachability *before* a deployment runs.**
@@ -322,3 +323,7 @@ Built with inspiration from:
 - [goss](https://github.com/aelsabbahy/goss) — Infrastructure validation
 - [tcpcheck](https://github.com/gruntwork-io/tcpcheck) — Lightweight TCP checker
 - [Go standard library](https://pkg.go.dev/std) — The most impressive dependency we have
+=======
+# PRE-FLIGHT
+A production-ready CLI for validating deployment connectivity, networking, DNS, TLS, and service health before release.
+>>>>>>> d9c6a97476cfbf953801399733f14b7b501f92bb
